@@ -1,0 +1,354 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Kafka — Groupes de messages : porte par groupe en base</title>
+<style>
+  :root{
+    --bg:#ffffff; --panel:#f6f8fa; --panel2:#ffffff; --line:#d0d7de; --txt:#1f2328; --mut:#57606a;
+    --A:#3b82f6; --B:#10b981; --C:#f59e0b; --err:#ef4444; --rep:#a78bfa; --dlq:#f87171; --ok:#22c55e; --gold:#facc15;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;height:100%;background:var(--bg);color:var(--txt);font-family:"Segoe UI",system-ui,-apple-system,Roboto,sans-serif}
+  body{display:flex;flex-direction:column;height:100vh;overflow:hidden}
+  header{display:flex;align-items:center;gap:16px;padding:10px 20px;border-bottom:1px solid var(--line);flex:0 0 auto}
+  header h1{font-size:18px;margin:0;font-weight:600}
+  header h1 span{color:var(--mut);font-weight:400}
+  .tabs{margin-left:auto;display:flex;gap:8px}
+  .tab{background:var(--panel);border:1px solid var(--line);color:var(--mut);padding:6px 12px;border-radius:999px;cursor:pointer;font-size:13px}
+  .tab.on{color:var(--txt);border-color:#58a6ff;background:#e8f1ff}
+  #wrap{flex:1 1 auto;position:relative;overflow:hidden}
+  #stage{position:absolute;left:0;top:0;width:1160px;height:720px;transform-origin:0 0}
+  #stage.noanim *{transition:none!important}
+  svg#edges{position:absolute;inset:0;width:1160px;height:720px;overflow:visible}
+  .edge{fill:none;stroke:#9aa4b2;stroke-width:2;transition:stroke .4s,stroke-width .4s,opacity .4s}
+  .edge.rep{stroke:#a693e0;stroke-dasharray:6 5}
+  .edge.dlq{stroke:#e39b9b;stroke-dasharray:6 5}
+  .edge.fix{stroke:#86d3a0;stroke-dasharray:6 5}
+  .edge.hl{stroke:#58a6ff;stroke-width:3.5;stroke-dasharray:8 6;animation:dash 1s linear infinite}
+  .edge.rep.hl{stroke:var(--rep)} .edge.dlq.hl{stroke:var(--dlq)} .edge.fix.hl{stroke:var(--ok)}
+  @keyframes dash{to{stroke-dashoffset:-28}}
+  .elabel{fill:var(--mut);font-size:11px}
+  .box{position:absolute;border:1px solid var(--line);border-radius:12px;background:var(--panel)}
+  .box .ttl{position:absolute;left:14px;top:8px;font-size:13px;font-weight:600;letter-spacing:.2px}
+  .box .ttl small{color:var(--mut);font-weight:400;margin-left:6px}
+  .topic-main{background:linear-gradient(180deg,#f6f8fa,#f1f4f8)}
+  .topic-rep{border-color:#b9a8ef;background:linear-gradient(180deg,#f5f3ff,#efebff)}
+  .topic-dlq{border-color:#f1aeae;background:linear-gradient(180deg,#fef2f2,#fde8e8)}
+  .lane{position:absolute;border-radius:8px;background:#ffffff;border:1px dashed #c3ccd6;transition:background .5s,border-color .5s,box-shadow .5s}
+  .lane .pl{position:absolute;left:-40px;top:50%;transform:translateY(-50%);font-size:13px;font-weight:700;color:var(--mut)}
+  .lane .grp{position:absolute;left:10px;top:50%;transform:translateY(-50%);font-size:11px;color:var(--mut)}
+  .lane.susp{background:rgba(239,68,68,.12);border:1px solid var(--err);box-shadow:0 0 18px rgba(239,68,68,.35)}
+  .lane.hl{border:1px solid var(--rep);box-shadow:0 0 18px rgba(167,139,250,.4)}
+  .box.dlqon{border-color:var(--dlq)!important;box-shadow:0 0 18px rgba(248,113,113,.45)}
+  .lane.dlq{border:1px solid var(--dlq);box-shadow:0 0 18px rgba(248,113,113,.45);background:rgba(248,113,113,.08)}
+  .lane.resumed{border:1px solid var(--ok);box-shadow:0 0 14px rgba(34,197,94,.35)}
+  .badge{position:absolute;left:90px;top:-11px;font-size:11px;font-weight:700;padding:2px 8px;border-radius:999px;background:var(--err);color:#fff;opacity:0;transition:opacity .4s}
+  .lane.susp .badge{opacity:1}
+  .lane.resumed .badge{opacity:1;background:var(--ok)}
+  .cg{border-color:#9cc0ea;background:linear-gradient(180deg,#f0f6ff,#e7effa)}
+  .cons{position:absolute;left:20px;width:160px;height:120px;border-radius:10px;background:var(--panel2);border:1px solid var(--line);transition:border-color .4s,box-shadow .4s}
+  .cons .nm{position:absolute;left:10px;top:6px;font-weight:700;font-size:14px}
+  .cons .as{position:absolute;right:10px;top:8px;font-size:10.5px;color:var(--mut)}
+  .cons .stt{position:absolute;left:10px;right:6px;top:26px;font-size:10px;color:var(--mut);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .cons .log{position:absolute;left:10px;right:6px;bottom:6px;font-size:10px;color:#333a42;white-space:nowrap;overflow:hidden}
+  .cons .log b{color:var(--mut);font-weight:400}
+  .cons.busy{border-color:#58a6ff;box-shadow:0 0 14px rgba(88,166,255,.35)}
+  .cons.err,.cons.susp{border-color:var(--err);box-shadow:0 0 14px rgba(239,68,68,.4)}
+  .cons.err .stt,.cons.susp .stt{color:#b91c1c}
+  .cons.ok{border-color:#86d3a0}
+  .cons.ok .stt{color:#15803d}
+  .cons.rep{border-color:var(--rep);box-shadow:0 0 14px rgba(167,139,250,.45)}
+  .cons.rep .stt{color:#6d28d9}
+  .prod{border-color:#9cc0ea}
+  .op{border-color:#86d3a0;background:linear-gradient(180deg,#f0fdf4,#e6f7ec)}
+  .reg{border-color:#d9d08a;background:linear-gradient(180deg,#fefce8,#fbf6d6)}
+  .reg ul{position:absolute;left:14px;right:10px;top:30px;margin:0;padding:0;list-style:none;font-size:11px;color:#854d0e}
+  .reg li{margin:2px 0;animation:pop .5s}
+  .reg .empty{color:var(--mut);font-style:italic}
+  .hash{position:absolute;left:25px;top:340px;width:180px;font-size:11.5px;text-align:center;padding:8px;border-radius:8px;background:#e8f1ff;border:1px solid #58a6ff;opacity:0;transition:opacity .5s}
+  .hash.on{opacity:1}
+  .hash code{color:#1d4ed8}
+  .ord{position:absolute;left:14px;right:14px;top:30px;font-size:12px}
+  .ord div{display:flex;align-items:center;gap:6px;padding:3px 0;border-bottom:1px solid #e5e9ef;min-height:26px}
+  .ord .g{width:24px;font-weight:700}
+  .ord .seq{flex:1}
+  .ord .seq span{display:inline-block;padding:1px 6px;border-radius:5px;background:#ffffff;border:1px solid #c3ccd6;font-size:11.5px;animation:pop .5s}
+  .ord .seq span.bad{border-color:var(--err);background:rgba(239,68,68,.18);color:#991b1b}
+  .ord .seq i{color:var(--mut);font-style:normal;margin:0 3px}
+  .ord .res{font-size:11px;font-weight:700;white-space:nowrap}
+  .ord .res.ko{color:#b91c1c} .ord .res.okk{color:#15803d}
+  .lane.hlp{border:1px solid var(--ok);box-shadow:0 0 18px rgba(34,197,94,.4)}
+  .tok{position:absolute;left:0;top:0;width:52px;height:34px;border-radius:8px;display:flex;align-items:center;justify-content:center;font-weight:700;font-size:13px;color:#fff;
+       transition:transform .9s cubic-bezier(.5,.05,.25,1),opacity .6s,background .4s,box-shadow .4s,border-color .4s;border:2px solid rgba(255,255,255,.25);z-index:5;box-shadow:0 4px 10px rgba(0,0,0,.4)}
+  .tok.g-A{background:var(--A)} .tok.g-B{background:var(--B)} .tok.g-C{background:var(--C)}
+  .tok.st-err{border-color:#fff;background:var(--err)!important;box-shadow:0 0 0 4px rgba(239,68,68,.35),0 0 22px rgba(239,68,68,.7);animation:shake .5s 1s 2}
+  .tok.st-copy{background:#7f1d1d!important;border:2px dashed #b91c1c}
+  .tok.st-fixing{background:#7f1d1d!important;border:2px dashed #b91c1c;animation:pulse 1s infinite}
+  .tok.st-fixed{background:var(--B)!important;border:2px solid var(--gold);box-shadow:0 0 18px rgba(250,204,21,.6)}
+  .tok.st-skip{background:#d1d5db!important;color:#9ca3af;text-decoration:line-through;border:2px dashed #6b7280}
+  .tok .sub{position:absolute;top:36px;left:50%;transform:translateX(-50%);white-space:nowrap;font-size:10px;font-weight:600;color:#b91c1c}
+  .tok .ico{position:absolute;right:-10px;top:-10px;font-size:15px}
+  @keyframes shake{0%,100%{margin-left:0}25%{margin-left:-5px}75%{margin-left:5px}}
+  @keyframes pulse{50%{box-shadow:0 0 0 6px rgba(250,204,21,.35)}}
+  @keyframes pop{from{opacity:0;transform:scale(.8)}to{opacity:1;transform:none}}
+  .ghost{position:absolute;width:52px;height:34px;border-radius:8px;border:1.5px dashed;display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:600;opacity:.45;animation:pop .6s}
+  .ghost.g-A{border-color:var(--A);color:var(--A)} .ghost.g-B{border-color:var(--B);color:var(--B)} .ghost.g-C{border-color:var(--C);color:var(--C)}
+  .ghost.skip{text-decoration:line-through;border-color:#6b7280;color:#9ca3af}
+  .ghost::after{content:"✓ commit";position:absolute;bottom:-14px;font-size:8.5px;color:var(--mut);text-decoration:none}
+  #summary{position:absolute;inset:40px 120px;background:rgba(255,255,255,.98);border:1px solid #58a6ff;border-radius:16px;padding:26px 34px;z-index:20;opacity:0;pointer-events:none;transition:opacity .6s;overflow:auto}
+  #summary.on{opacity:1;pointer-events:auto}
+  #summary h2{margin:0 0 6px;font-size:22px}
+  #summary .cols{display:grid;grid-template-columns:1fr 1fr;gap:22px;margin-top:14px}
+  #summary h3{margin:0 0 8px;font-size:15px}
+  #summary ul{margin:0;padding-left:18px;font-size:13.5px;line-height:1.55;color:#333a42}
+  #summary .fifo{margin-top:16px;padding:10px 14px;border-radius:10px;background:#f0fdf4;border:1px solid #86d3a0;font-size:14px}
+  #summary .close{position:absolute;right:14px;top:10px;background:none;border:none;color:var(--mut);font-size:20px;cursor:pointer}
+  footer{flex:0 0 auto;border-top:1px solid var(--line);background:var(--panel);padding:12px 20px;display:flex;gap:20px;align-items:stretch}
+  #cap{flex:1;min-height:92px}
+  #cap .meta{font-size:12px;color:var(--mut);margin-bottom:4px}
+  #cap .t{font-size:16px;font-weight:700;margin-bottom:4px}
+  #cap .b{font-size:14px;line-height:1.5;color:#333a42}
+  #cap code{background:#ffffff;border:1px solid var(--line);padding:0 5px;border-radius:5px;color:#1d4ed8;font-size:12.5px}
+  .ctrl{display:flex;flex-direction:column;gap:8px;justify-content:center;min-width:250px}
+  .btns{display:flex;gap:6px}
+  .btns button{flex:1;background:var(--panel2);border:1px solid var(--line);color:var(--txt);border-radius:8px;padding:8px 0;font-size:15px;cursor:pointer}
+  .btns button:hover{border-color:#58a6ff}
+  .btns button.main{background:#1f6feb;border-color:#1f6feb}
+  .prog{height:6px;background:#ffffff;border-radius:3px;overflow:hidden}
+  .prog i{display:block;height:100%;background:linear-gradient(90deg,#1f6feb,#a78bfa);transition:width .4s}
+  .hint{font-size:11px;color:var(--mut);text-align:center}
+  .legend{position:absolute;left:25px;top:440px;width:180px;font-size:11.5px;color:var(--mut);line-height:1.8}
+  .legend i{display:inline-block;width:14px;height:10px;border-radius:3px;margin-right:6px;vertical-align:middle}
+  /* thème clair */
+  .btns button.main{color:#fff}
+  .tok{box-shadow:0 3px 8px rgba(0,0,0,.18)}
+  .tok.st-skip{color:#4b5563}
+  .tok .sub{color:#b91c1c}
+  #summary{box-shadow:0 10px 40px rgba(0,0,0,.18)}
+  .box{box-shadow:0 1px 3px rgba(0,0,0,.05)}
+  .ghost{opacity:.75!important;background:#fff}
+
+  .sql{border-color:#9cc0ea;background:linear-gradient(180deg,#f0f6ff,#e7effa)}
+  .sql.dlqm{border-color:#f1aeae;background:linear-gradient(180deg,#fef2f2,#fde8e8)}
+  .gchips{position:absolute;left:14px;top:36px;display:flex;gap:10px;align-items:center}
+  .gc{padding:3px 11px;border-radius:999px;font-size:12px;font-weight:700;border:1px solid;transition:all .4s;background:#fff}
+  .gc.act{background:#f0fdf4;border-color:#86d3a0;color:#15803d}
+  .gc.blk{background:#fef2f2;border-color:var(--err);color:#b91c1c;box-shadow:0 0 12px rgba(239,68,68,.35)}
+  .gc.rej{background:#f5f3ff;border-color:var(--rep);color:#6d28d9;box-shadow:0 0 12px rgba(167,139,250,.4)}
+  .gnote{font-size:11.5px;color:#991b1b}
+  .sqlt{position:absolute;left:14px;top:68px;font-size:11px;color:var(--mut)}
+  .prow{position:absolute;left:14px;right:14px;top:86px;height:92px;border-radius:8px;border:1px dashed #9cc0ea;background:rgba(255,255,255,.7)}
+  .sql.dlqm .prow{border-color:#f1aeae}
+  .tok.st-poison{background:#7f1d1d!important;border:2px dashed #b91c1c}
+  .tok.st-wait{border:2px dashed #b45309;box-shadow:0 0 0 3px rgba(245,158,11,.28)}
+  .tok .sub{color:#92400e}
+  .tok.st-poison .sub,.tok.st-err .sub{color:#b91c1c}
+  .tok.st-fixing .sub,.tok.st-fixed .sub{color:#15803d}
+  .ghost{background:#fff}
+  .lane.late{opacity:0;transition:opacity .6s}
+  .lane.late.on{opacity:1}
+  .cons.late{opacity:0;transition:opacity .6s,border-color .4s,box-shadow .4s}
+  .cons.late.on{opacity:1}
+  .legend i.dash{background:#fff;border:2px dashed}
+</style>
+</head>
+<body>
+<header>
+  <h1>Groupes de messages <span>· un groupe bloqué, les autres continuent</span></h1>
+  <div class="tabs" id="tabs"></div>
+</header>
+
+<div id="wrap"><div id="stage">
+  <svg id="edges"></svg>
+  <div id="boxes"></div>
+  <div id="ghosts"></div>
+  <div id="tokens"></div>
+  <div id="summary">
+    <button class="close" onclick="document.getElementById('summary').classList.remove('on')">✕</button>
+    <h2>Groupes de messages : récapitulatif</h2>
+    <div style="color:var(--mut);font-size:13.5px">Quand un message d'un groupe échoue, seule la porte de ce groupe se ferme. Les autres groupes, même sur la même partition, continuent.</div>
+    <div class="cols">
+      <div><h3 style="color:#15803d">Ce que ça apporte</h3><ul><li>Aucune <b>partition suspendue</b> : les autres groupes ne sont jamais ralentis.</li><li>Le rejeu est <b>ordonné</b> : le message corrigé repasse avant ceux qui ont été rangés derrière.</li><li>Indépendant de la messagerie : Kafka aujourd'hui, une autre demain.</li></ul></div>
+      <div><h3 style="color:#b91c1c">Limites à surveiller</h3><ul><li>La table de messages rangés doit être <b>surveillée</b> (taille et durée par groupe).</li><li>Chaque message coûte une <b>lecture d'état</b> (à mettre en cache par instance).</li><li>Le service de rejeu doit être <b>unique par groupe</b> (verrou ou version sur la porte).</li></ul></div>
+    </div>
+    <div class="fifo" style="background:#e8f1ff;border-color:#9cc0ea">Groupe B : <b>M2 → M5′ → M8 → M11 → M14</b>.</div>
+    <div style="margin-top:12px;font-size:13px;color:#333a42"><b>Quand l'utiliser ?</b> Quand des messages d'une même clé doivent rester dans l'ordre, mais qu'une clé en erreur ne doit pas retarder les autres.</div>
+  </div>
+</div></div>
+
+<footer>
+  <div id="cap"><div class="meta"></div><div class="t"></div><div class="b"></div></div>
+  <div class="ctrl">
+    <div class="btns">
+      <button id="bRestart" title="Recommencer">⏮</button>
+      <button id="bPrev" title="Étape précédente">◀</button>
+      <button id="bPlay" class="main" title="Lecture automatique">▶</button>
+      <button id="bNext" title="Étape suivante">▶▶</button>
+    </div>
+    <div class="prog"><i id="progbar"></i></div>
+    <div class="hint">← → pour naviguer · Espace pour lecture/pause</div>
+  </div>
+</footer>
+
+<script>
+const CFG={"sub": "3 partitions", "consY": [150, 300, 450], "lanes": [{"y": 138, "grp": "groupe A"}, {"y": 208, "grp": "groupe B"}, {"y": 278, "grp": "groupe C"}], "cons": [{"name": "C1", "lane": 0}, {"name": "C2", "lane": 1}, {"name": "C3", "lane": 2}], "groups": {"A": {"c": "#3b82f6", "name": "Groupe A"}, "B": {"c": "#10b981", "name": "Groupe B"}, "C": {"c": "#f59e0b", "name": "Groupe C"}}, "msgs": [{"id": "A1", "g": "A", "lane": 0, "n": 1, "pos": 1, "label": "M1"}, {"id": "A2", "g": "A", "lane": 0, "n": 2, "pos": 2, "label": "M4"}, {"id": "A3", "g": "A", "lane": 0, "n": 3, "pos": 3, "label": "M7"}, {"id": "A4", "g": "A", "lane": 0, "n": 4, "pos": 4, "label": "M10"}, {"id": "A5", "g": "A", "lane": 0, "n": 5, "pos": 5, "label": "M13"}, {"id": "B1", "g": "B", "lane": 1, "n": 1, "pos": 1, "label": "M2"}, {"id": "B2", "g": "B", "lane": 1, "n": 2, "pos": 2, "label": "M5"}, {"id": "B3", "g": "B", "lane": 1, "n": 3, "pos": 3, "label": "M8"}, {"id": "B4", "g": "B", "lane": 1, "n": 4, "pos": 4, "label": "M11"}, {"id": "B5", "g": "B", "lane": 1, "n": 5, "pos": 5, "label": "M14"}, {"id": "C1", "g": "C", "lane": 2, "n": 1, "pos": 1, "label": "M3"}, {"id": "C2", "g": "C", "lane": 2, "n": 2, "pos": 2, "label": "M6"}, {"id": "C3", "g": "C", "lane": 2, "n": 3, "pos": 3, "label": "M9"}, {"id": "C4", "g": "C", "lane": 2, "n": 4, "pos": 4, "label": "M12"}, {"id": "C5", "g": "C", "lane": 2, "n": 5, "pos": 5, "label": "M15"}], "tabs": [["① Fonctionnement normal", 0], ["② Un groupe est bloqué", 3], ["③ Rejeu du groupe B seul", 7]]};
+
+const W=1160,H=720;
+const CY=CFG.consY, GR=CFG.groups;
+const PROD={x:115,y:250}, OPER={x:455,y:665};
+const REPLAY={x:1005,y:662};
+const slotL=(li,k)=>({x:740-k*62,y:CFG.lanes[li].y});
+const slotP=k=>({x:285+k*56,y:512});
+const consPos=i=>({x:1005,y:CY[i]+4});
+
+/* ---------- Décor ---------- */
+const boxes=document.getElementById('boxes');
+function box(cls,x,y,w,h,html,id){const d=document.createElement('div');d.className='box '+cls;if(id)d.id=id;Object.assign(d.style,{left:x+'px',top:y+'px',width:w+'px',height:h+'px'});d.innerHTML=html||'';boxes.appendChild(d);return d;}
+box('prod',25,170,180,160,'<div class="ttl">📤 Producteur</div><div style="position:absolute;left:14px;right:10px;top:34px;font-size:11.5px;color:var(--mut);line-height:1.5">Publie chaque message<br>avec sa <b style="color:#1f2328">clé de groupe</b>,<br>routée vers une partition</div>');
+const leg=document.createElement('div');leg.className='legend';leg.style.top='350px';
+leg.innerHTML=Object.keys(GR).map(g=>`<i style="background:${GR[g].c}"></i>${GR[g].name}`).join('<br>')+
+ '<br><i style="background:var(--err)"></i>Message en erreur<br><i class="dash" style="border-color:#b91c1c"></i>POISON (en base)<br><i class="dash" style="border-color:#b45309"></i>EN_ATTENTE<br><i style="background:var(--B);outline:2px solid var(--gold)"></i>Message corrigé';
+boxes.appendChild(leg);
+const topicBox=box('topic-main',245,70,555,260,'<div class="ttl">Topic principal <small id="topicSub"></small></div>');
+const sqlBox=box('sql',245,392,555,188,'<div class="ttl" id="sqlTtl"></div><div class="gchips" id="gchips"></div><div class="sqlt" id="sqlSub"></div><div class="prow"></div>');
+box('op',245,600,280,112,'<div class="ttl" style="color:#15803d">👤 Utilisateur · interface web</div><div style="position:absolute;left:14px;top:30px;font-size:10.5px;color:var(--mut);line-height:1.55">voit les groupes bloqués<br>corrige le message POISON<br>clique « <b style="color:#15803d">Rejouer</b> » (API admin)</div>');
+box('rp',905,600,200,112,'<div class="ttl" style="color:#6d28d9">⚙️ Pod de rejeu</div><div class="stt" style="position:absolute;left:14px;top:28px;right:8px;font-size:10.5px;color:var(--mut)"></div><div class="rlog" style="position:absolute;left:14px;bottom:8px;font-size:10px;color:var(--mut)"></div>','rpbox');
+box('ordbox',545,600,340,112,'<div class="ttl">Traités, par groupe <small>(rouge = ordre rompu)</small></div><div class="ord" id="ord" style="top:28px"></div>');
+box('cg',905,45,200,515,'<div class="ttl" style="color:#1d4ed8">Pods consommateurs</div><div style="position:absolute;left:14px;top:27px;font-size:10px;color:var(--mut)">lisent Kafka · consultent la porte</div>');
+
+const lanes=[];
+CFG.lanes.forEach((l,i)=>{const d=document.createElement('div');d.className='lane'+(l.late?' late':'');Object.assign(d.style,{left:'300px',top:(l.y-24)+'px',width:'490px',height:'48px'});d.innerHTML=`<span class="pl">P${i}</span><span class="grp">${l.grp||''}</span>`;boxes.appendChild(d);lanes.push(d);});
+const consEl=[];
+CFG.cons.forEach((c,i)=>{const d=document.createElement('div');d.className='cons'+(c.late?' late':'');d.style.left='925px';d.style.top=(CY[i]-60)+'px';d.innerHTML=`<div class="nm">${c.name}</div><div class="as">P${c.lane}</div><div class="stt"></div><div class="log"></div>`;boxes.appendChild(d);consEl.push(d);});
+
+/* ---------- Flèches ---------- */
+const svg=document.getElementById('edges');
+const edgeDefs=[];
+CFG.lanes.forEach((l,i)=>edgeDefs.push(['e-prod'+i,`M205 250 C 250 250, 260 ${l.y} 300 ${l.y}`,'']));
+CFG.cons.forEach((c,i)=>{const y=CFG.lanes[c.lane].y;edgeDefs.push(['e-mc'+i,`M790 ${y} C 860 ${y}, 870 ${CY[i]-25}, 925 ${CY[i]-25}`,'']);});
+edgeDefs.push(['e-park','M905 470 L 803 470','dlq']);
+edgeDefs.push(['e-replay','M803 566 C 850 566, 872 656, 905 656','rep']);
+edgeDefs.push(['e-op','M455 599 L 455 582','fix']);
+let svgh='<defs>';['#9aa4b2','#58a6ff'].forEach((c,i)=>svgh+=`<marker id="m${i}" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0 L10 5 L0 10 z" fill="${c}"/></marker>`);svgh+='</defs>';
+edgeDefs.forEach(([id,d,c])=>svgh+=`<path id="${id}" class="edge ${c}" d="${d}" marker-end="url(#m0)"/>`);
+svgh+=`<text class="elabel" x="812" y="462" fill="#b91c1c">rejet → base</text><text class="elabel" x="808" y="548" fill="#6d28d9">rejeu : lit en base</text><text class="elabel" x="464" y="594" fill="#15803d">API admin</text>`;
+svg.innerHTML=svgh;
+
+/* ---------- Modèle ---------- */
+function fresh(){
+  const t={};
+  CFG.msgs.forEach(s=>{const h=slotL(s.lane,s.pos-1);t[s.id]={...s,label0:s.label,x:PROD.x,y:PROD.y,op:0,st:'',sub:'',home:h};});
+  const order={},proc={},gate={};
+  Object.keys(GR).forEach(g=>{order[g]=[];proc[g]=[];gate[g]='ACTIF';});
+  return {rep:{st:'',txt:'Au repos',log:[]},t,cons:CFG.cons.map(()=>({st:'',txt:'En attente',log:[]})),gate,order,proc,parked:[],ghosts:[],hl:[],summary:false,p3:false,mode:'sql'};
+}
+function reinit(m){const f=fresh();Object.keys(m).forEach(k=>delete m[k]);Object.assign(m,f);}
+function hl(m,...a){m.hl=a;}
+function lay(m){m.parked.forEach((id,k)=>{const p=slotP(k);const t=m.t[id];t.x=p.x;t.y=p.y;t.op=1;});}
+function put(m,ids,gap=.16){ids.forEach((id,i)=>{const t=m.t[id];Object.assign(t,{x:t.home.x,y:t.home.y,op:1,delay:i*gap});});}
+function eat(m,id,i,d=0){const t=m.t[id];const isRp=m.parked.includes(id)||t.st==='fixed'||t.rp;if(m.parked.includes(id)){m.parked=m.parked.filter(x=>x!==id);lay(m);}
+  if(isRp){t.rp=true;Object.assign(t,{x:REPLAY.x,y:REPLAY.y,op:1,delay:d,sub:''});t.st=t.st==='fixed'?'fixed':'proc';m.rep.st='busy';m.rep.txt='Rejoue '+t.label+' (handler direct)';return;}
+  const p=consPos(i);Object.assign(t,{x:p.x,y:p.y,op:1,delay:d,sub:''});t.st=t.st==='fixed'?'fixed':'proc';m.cons[i].st='busy';m.cons[i].txt='Traite '+t.label+'…';}
+function ok(m,id,i,ghost=true){const t=m.t[id];t.op=0;const isRp=t.rp||t.st==='fixed';if(t.st!=='fixed')t.st='done';t.sub='';
+  if(ghost)m.ghosts.push({x:t.home.x,y:t.home.y,g:t.g,label:t.label0,cls:''});
+  if(isRp){m.rep.log.push(t.label);m.rep.st='ok';m.rep.txt='✓ '+t.label+' rejoué';}else{const c=m.cons[i];c.log.push(t.label);c.st='ok';c.txt='✓ '+t.label+' traité';}
+  const pr=m.proc[t.g];let bad=false;for(let j=1;j<t.n;j++)if(!pr.includes(j))bad=true;if(pr.length&&t.n<Math.max(...pr))bad=true;
+  pr.push(t.n);m.order[t.g].push({l:t.label,bad});}
+function pre(m,ids){ids.forEach(id=>{const t=m.t[id];t.op=0;t.st='done';m.ghosts.push({x:t.home.x,y:t.home.y,g:t.g,label:t.label0,cls:''});m.order[t.g].push({l:t.label,bad:false});m.proc[t.g].push(t.n);});}
+function fail(m,id,i){const t=m.t[id];t.st='err';t.sub='❌ échec';m.cons[i].st='err';m.cons[i].txt='❌ Échec : '+t.label;}
+function park(m,id,i,kind,sub){const t=m.t[id];m.ghosts.push({x:t.home.x,y:t.home.y,g:t.g,label:t.label0,cls:'skip'});t.st=kind;t.sub=sub||'';t.op=1;m.parked.push(id);lay(m);
+  if(i>=0){m.cons[i].st='rep';m.cons[i].txt='Rejet → base · offset commité';}}
+function fixat(m,id){const t=m.t[id];m.parked=m.parked.filter(x=>x!==id);lay(m);Object.assign(t,{x:OPER.x,y:OPER.y,op:1,st:'fixing',sub:'🔧 en correction'});}
+function fixed(m,id,label){const t=m.t[id];t.label=label;t.st='fixed';t.sub='✓ corrigé';}
+function back(m,id){m.parked.unshift(id);lay(m);}
+function tail(m,id,pos){const t=m.t[id];const h=slotL(t.lane,pos-1);t.home=h;Object.assign(t,{x:h.x,y:h.y,op:1,st:'fixed',sub:'✓ corrigé'});}
+function gate(m,g,s){m.gate[g]=s;}
+
+/* ---------- Rendu ---------- */
+const stage=document.getElementById('stage');
+const tokLayer=document.getElementById('tokens'),ghostLayer=document.getElementById('ghosts');
+const tokEl={};
+function render(m){
+  for(const id in m.t){const t=m.t[id];let el=tokEl[id];
+    if(!el){el=document.createElement('div');tokLayer.appendChild(el);tokEl[id]=el;}
+    el.className='tok'+(t.st?' st-'+t.st:'');
+    el.style.background=GR[t.g].c;
+    const ico=t.st==='err'?'<span class="ico">⚠️</span>':'';
+    el.innerHTML=t.label+ico+(t.sub?`<span class="sub">${t.sub}</span>`:'');
+    el.style.transitionDelay=(t.delay||0)+'s';
+    el.style.transform=`translate(${t.x-26}px,${t.y-17}px)`;
+    el.style.opacity=t.op;}
+  ghostLayer.innerHTML=m.ghosts.map(g=>`<div class="ghost ${g.cls}" style="left:${g.x-26}px;top:${g.y-17}px;border-color:${GR[g.g].c};color:${GR[g.g].c}">${g.label}</div>`).join('');
+  CFG.lanes.forEach((l,i)=>{if(l.late)lanes[i].classList.toggle('on',m.p3);});
+  CFG.cons.forEach((c,i)=>{if(c.late)consEl[i].classList.toggle('on',m.p3);});
+  m.cons.forEach((c,i)=>{const el=consEl[i];el.className='cons '+c.st+(CFG.cons[i].late?' late'+(m.p3?' on':''):'');el.querySelector('.stt').textContent=c.txt;el.querySelector('.log').innerHTML='<b>Traités :</b> '+(c.log.join('→')||'—');});
+  {const r=document.getElementById('rpbox');r.className='box rp '+(m.rep.st||'');r.style.borderColor=m.rep.st==='busy'?'#a78bfa':m.rep.st==='ok'?'#86d3a0':'';r.querySelector('.stt').textContent=(m.mode==='dlq'?'(inutile avec une DLQ simple)':m.rep.txt);r.querySelector('.rlog').innerHTML=m.rep.log.length?'<b>Rejoués :</b> '+m.rep.log.join('→'):'';}
+  document.getElementById('topicSub').textContent='· '+(m.p3&&CFG.sub2?CFG.sub2:CFG.sub);
+  const dl=m.mode==='dlq';
+  sqlBox.classList.toggle('dlqm',dl);
+  document.getElementById('sqlTtl').innerHTML=dl?'<span style="color:#b91c1c">Topic DLQ</span> <small style="color:var(--mut);font-weight:400">dead letter queue (Kafka)</small>':'<span style="color:#1d4ed8">🐘 PostgreSQL</span> <small style="color:var(--mut);font-weight:400">porte par groupe + messages rangés</small>';
+  document.getElementById('gchips').innerHTML=dl?'<span class="gnote">aucune porte : la partition continue, le message corrigé repart en fin de file</span>':
+    Object.keys(GR).map(g=>{const s=m.gate[g];const c=s==='BLOQUÉ'?'blk':s==='REJEU'?'rej':'act';return `<span class="gc ${c}">${GR[g].name.replace(/^Groupe /,'')} ${s==='BLOQUÉ'?'⛔':s==='REJEU'?'↻':'●'} ${s}</span>`;}).join('');
+  document.getElementById('sqlSub').textContent=dl?'messages en DLQ →':'parked_message · ordre de rejeu →';
+  document.getElementById('ord').innerHTML=Object.keys(GR).map(g=>{const o=m.order[g];
+    return `<div style="min-height:19px;padding:1px 0"><span class="g" style="color:${GR[g].c}">${g.replace(/^.*:/,'')}</span><span class="seq">${o.map(x=>`<span class="${x.bad?'bad':''}">${x.l}</span>`).join('<i>→</i>')||'<i>—</i>'}</span></div>`;}).join('');
+  svg.querySelectorAll('.edge').forEach(e=>e.classList.toggle('hl',m.hl.includes(e.id)));
+  document.getElementById('summary').classList.toggle('on',m.summary);
+}
+let cur=0;
+function go(n){
+  n=Math.max(0,Math.min(steps.length-1,n));
+  const m=fresh();
+  if(n>0){steps[n-1].run(m);}
+  for(const k in m.t)m.t[k].delay=0;
+  stage.classList.add('noanim');render(m);void stage.offsetWidth;stage.classList.remove('noanim');
+  requestAnimationFrame(()=>{const m2=fresh();steps[n].run(m2);render(m2);});
+  cur=n;const s=steps[n];
+  document.querySelector('#cap .meta').textContent=`Scène ${s.scene} · Étape ${n+1} / ${steps.length}`;
+  document.querySelector('#cap .t').textContent=s.title;
+  document.querySelector('#cap .b').innerHTML=s.text;
+  document.getElementById('progbar').style.width=((n+1)/steps.length*100)+'%';
+  let act=0;CFG.tabs.forEach((t,i)=>{if(t[1]<=n)act=i;});
+  document.querySelectorAll('.tab').forEach((t,i)=>t.classList.toggle('on',i===act));
+}
+
+
+const A5=['A1','A2','A3','A4'],B5=['B1','B2','B3','B4'],C5=['C1','C2','C3','C4'];
+function base(m,k){ /* A et C avancent normalement */ }
+const steps=[
+{scene:1,title:`Architecture : grouping avec une porte par groupe`,text:`Chaque <b>groupe</b> (A, B, C) correspond à une clé et à une partition. Le pont consulte, dans PostgreSQL, l'état <b>de ce groupe seulement</b>. <b>Aucune partition n'est jamais suspendue</b> : seule la porte du groupe fautif se ferme.`,run(m){hl(m,'e-mc0','e-mc1','e-mc2');}},
+{scene:1,title:`Production des messages`,text:`Le producteur publie M1 à M12 : chaque message va dans la partition de son groupe.`,run(m){hl(m,'e-prod0','e-prod1','e-prod2');put(m,['A1','B1','C1','A2','B2','C2','A3','B3','C3','A4','B4','C4']);}},
+{scene:1,title:`Consommation normale`,text:`Les trois groupes sont <code>ACTIF</code>. Chaque instance lit sa partition, offset par offset.`,run(m){hl(m,'e-mc0','e-mc1','e-mc2');eat(m,'A1',0);eat(m,'B1',1);eat(m,'C1',2);}},
+{scene:2,title:`Erreur sur M5 (groupe B)`,text:`Le handler de C2 échoue sur <b>M5</b> avec une erreur permanente. L'exception est attrapée <b>dans le pont</b> : la bibliothèque ne voit rien.`,run(m){ok(m,'A1',0);ok(m,'B1',1);ok(m,'C1',2);eat(m,'A2',0,.3);eat(m,'B2',1,.3);eat(m,'C2',2,.3);fail(m,'B2',1);hl(m,'e-mc1');}},
+{scene:2,title:`Rejet : M5 en base, le groupe B se ferme`,text:`Dans <b>une transaction SQL</b> : M5 est enregistré (<code>POISON</code>) et le groupe B passe à <code>BLOQUÉ</code>. L'offset de M5 est validé après le commit. <b>A et C ne sont pas touchés</b>, la partition P1 n'est pas suspendue.`,run(m){ok(m,'A1',0);ok(m,'B1',1);ok(m,'C1',2);ok(m,'A2',0);ok(m,'C2',2);park(m,'B2',1,'poison','POISON');gate(m,'B','BLOQUÉ');eat(m,'A3',0,.3);eat(m,'C3',2,.3);hl(m,'e-park','e-mc0','e-mc2');}},
+{scene:2,title:`M8 est rangé, pas traité`,text:`M8 (groupe B) arrive. Le pont lit <code>BLOQUÉ</code> : il le range en <code>EN_ATTENTE</code> (séquence 1) et avance l'offset. Pendant ce temps, A et C continuent.`,run(m){ok(m,'A1',0);ok(m,'B1',1);ok(m,'C1',2);ok(m,'A2',0);ok(m,'C2',2);park(m,'B2',1,'poison','POISON');gate(m,'B','BLOQUÉ');ok(m,'A3',0);ok(m,'C3',2);park(m,'B3',1,'wait','attente 1');eat(m,'A4',0,.3);eat(m,'C4',2,.3);hl(m,'e-park','e-mc0','e-mc2');}},
+{scene:2,title:`M11 est rangé aussi, A et C sont à jour`,text:`M11 va dans la file d'attente de B (séquence 2). Les groupes A et C ont tout traité : <b>seul B attend</b>, et il attend dans l'ordre.`,run(m){['A1','C1'].forEach((id,i)=>ok(m,id,i*2));ok(m,'B1',1);ok(m,'A2',0);ok(m,'C2',2);park(m,'B2',1,'poison','POISON');gate(m,'B','BLOQUÉ');ok(m,'A3',0);ok(m,'C3',2);park(m,'B3',1,'wait','attente 1');ok(m,'A4',0);ok(m,'C4',2);park(m,'B4',1,'wait','attente 2');hl(m,'e-park');}},
+{scene:3,title:`Un humain corrige M5`,text:`Dans l'interface web, l'utilisateur voit M5, lit l'erreur (format invalide) et corrige le contenu, via l'API d'administration. Pendant la correction, les groupes A et C ne sont pas affectés.`,run(m){['A1','C1'].forEach((id,i)=>ok(m,id,i*2));ok(m,'B1',1);ok(m,'A2',0);ok(m,'C2',2);gate(m,'B','BLOQUÉ');ok(m,'A3',0);ok(m,'C3',2);ok(m,'A4',0);ok(m,'C4',2);park(m,'B2',1,'poison','POISON');park(m,'B3',1,'wait','attente 1');park(m,'B4',1,'wait','attente 2');m.parked=['B3','B4'];lay(m);fixat(m,'B2');hl(m,'e-op');}},
+{scene:3,title:`M5′ corrigé : le rejeu démarre, M14 arrive`,text:`M5 devient <b>M5′</b> et prend la tête de la file. Le groupe B passe à <code>REJEU</code>. <b>M14 arrive</b> pendant le rejeu : il est rangé <b>derrière</b> M11.`,run(m){['A1','C1'].forEach((id,i)=>ok(m,id,i*2));ok(m,'B1',1);ok(m,'A2',0);ok(m,'C2',2);ok(m,'A3',0);ok(m,'C3',2);ok(m,'A4',0);ok(m,'C4',2);gate(m,'B','REJEU');park(m,'B3',1,'wait','attente 1');park(m,'B4',1,'wait','attente 2');fixat(m,'B2');fixed(m,'B2','M5′');back(m,'B2');park(m,'B5',-1,'wait','attente 3');hl(m,'e-op','e-park');}},
+{scene:3,title:`Rejeu de M5′ puis de M8, M11, M14`,text:`Le <b>pod de rejeu</b> relit la base dans l'ordre de séquence : M5′, M8, M11, M14, et appelle directement le handler. Un seul rejoueur par groupe à la fois (bail en base) ; pendant ce temps, les pods consommateurs continuent A et C.`,run(m){['A1','C1'].forEach((id,i)=>ok(m,id,i*2));ok(m,'B1',1);ok(m,'A2',0);ok(m,'C2',2);ok(m,'A3',0);ok(m,'C3',2);ok(m,'A4',0);ok(m,'C4',2);gate(m,'B','REJEU');park(m,'B3',1,'wait','attente 1');park(m,'B4',1,'wait','attente 2');fixat(m,'B2');fixed(m,'B2','M5′');back(m,'B2');park(m,'B5',-1,'wait','attente 3');eat(m,'B2',1);hl(m,'e-replay','e-mc1');}},
+{scene:3,title:`Le groupe B se vide dans l'ordre`,text:`M5′ réussit, puis M8, puis M11 : chaque succès supprime la ligne. Le groupe reste en <code>REJEU</code> tant que la file n'est pas vide.`,run(m){['A1','C1'].forEach((id,i)=>ok(m,id,i*2));ok(m,'B1',1);ok(m,'A2',0);ok(m,'C2',2);ok(m,'A3',0);ok(m,'C3',2);ok(m,'A4',0);ok(m,'C4',2);gate(m,'B','REJEU');park(m,'B4',1,'wait','attente 2');park(m,'B5',-1,'wait','attente 3');m.t.B2.label='M5′';m.t.B2.st='fixed';ok(m,'B2',1,false);m.t.B2.label='M5′';m.ghosts.push({x:m.t.B2.home.x,y:m.t.B2.home.y,g:'B',label:'M5',cls:'skip'});m.t.B3.rp=true;eat(m,'B3',1);m.t.B3.sub='';m.parked=['B4','B5'];lay(m);hl(m,'e-replay','e-mc1');}},
+{scene:3,title:`La file est vide : B redevient actif`,text:`M11 puis M14 sont rejoués. À la dernière ligne supprimée, le groupe B repasse à <code>ACTIF</code>, dans la même transaction. Les nouveaux messages de B sont de nouveau traités directement.`,run(m){['A1','C1'].forEach((id,i)=>ok(m,id,i*2));ok(m,'B1',1);ok(m,'A2',0);ok(m,'C2',2);ok(m,'A3',0);ok(m,'C3',2);ok(m,'A4',0);ok(m,'C4',2);m.t.B2.label='M5′';m.order.B.push({l:'M5′',bad:false});m.proc.B.push(2);m.ghosts.push({x:m.t.B2.home.x,y:m.t.B2.home.y,g:'B',label:'M5',cls:'skip'});m.t.B2.op=0;m.t.B2.st='done';m.t.B2.sub='';m.t.B3.label='M8';m.t.B3.rp=true;ok(m,'B3',1,false);m.ghosts.push({x:m.t.B3.home.x,y:m.t.B3.home.y,g:'B',label:'M8',cls:'skip'});m.parked=['B4','B5'];lay(m);m.t.B4.sub='';eat(m,'B4',1);gate(m,'B','REJEU');hl(m,'e-replay','e-mc1');}},
+{scene:3,title:`Récapitulatif`,text:`Groupe B : <b>M2 → M5′ → M8 → M11 → M14</b>. Les groupes A et C n'ont jamais attendu. Aucune partition n'a été suspendue.`,run(m){['A1','C1'].forEach((id,i)=>ok(m,id,i*2));ok(m,'B1',1);ok(m,'A2',0);ok(m,'C2',2);ok(m,'A3',0);ok(m,'C3',2);ok(m,'A4',0);ok(m,'C4',2);[['M5′',2],['M8',3],['M11',4],['M14',5]].forEach(([l,n])=>{m.order.B.push({l,bad:false});m.proc.B.push(n);});['B2','B3','B4','B5'].forEach(id=>{m.t[id].op=0;m.t[id].st='done';m.t[id].sub='';});m.cons[1].st='ok';m.cons[1].txt='✓ B à jour';gate(m,'B','ACTIF');m.summary=true;}},
+];
+
+
+document.getElementById('tabs').innerHTML=CFG.tabs.map((t,i)=>`<button class="tab" data-go="${t[1]}">${t[0]}</button>`).join('');
+let timer=null;
+const bPlay=document.getElementById('bPlay');
+function stop(){clearTimeout(timer);timer=null;bPlay.textContent='▶';}
+function play(){bPlay.textContent='⏸';const tick=()=>{if(cur>=steps.length-1){stop();return;}go(cur+1);timer=setTimeout(tick,5600);};if(cur>=steps.length-1)go(0);timer=setTimeout(tick,600);}
+bPlay.onclick=()=>timer?stop():play();
+document.getElementById('bNext').onclick=()=>{stop();go(cur+1);};
+document.getElementById('bPrev').onclick=()=>{stop();go(cur-1);};
+document.getElementById('bRestart').onclick=()=>{stop();go(0);};
+document.querySelectorAll('.tab').forEach(t=>t.onclick=()=>{stop();go(+t.dataset.go);});
+document.addEventListener('keydown',e=>{if(e.key==='ArrowRight'){stop();go(cur+1);}else if(e.key==='ArrowLeft'){stop();go(cur-1);}else if(e.key===' '){e.preventDefault();timer?stop():play();}});
+function fit(){const w=document.getElementById('wrap');const s=Math.min(w.clientWidth/W,w.clientHeight/H);stage.style.transform=`scale(${s})`;stage.style.left=((w.clientWidth-W*s)/2)+'px';stage.style.top=((w.clientHeight-H*s)/2)+'px';}
+window.addEventListener('resize',fit);fit();
+go(0);
+
+</script>
+</body>
+</html>
